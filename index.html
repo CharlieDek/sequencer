@@ -1,0 +1,969 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sequencer</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: Tahoma, "MS Sans Serif", Geneva, Verdana, sans-serif;
+    font-size: 11px;
+    color: #000;
+    background: #008080;
+    overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+  }
+  #app { display: flex; flex-direction: column; height: 100%; }
+
+  /* ---- chrome ---- */
+  .bar { background: #c0c0c0; border-bottom: 1px solid #808080; padding: 3px; display: flex; flex-wrap: wrap; gap: 3px; align-items: center; }
+  .grp { display: flex; gap: 2px; align-items: center; padding: 0 5px; border-left: 1px solid #808080; border-right: 1px solid #fff; }
+  .grp:first-child { border-left: none; }
+  .lbl { padding: 0 3px; color: #000; }
+  .dim { color: #404040; }
+
+  button {
+    font-family: inherit; font-size: 11px; color: #000;
+    background: #c0c0c0; padding: 3px 8px; min-height: 21px;
+    border-top: 1px solid #fff; border-left: 1px solid #fff;
+    border-right: 1px solid #000; border-bottom: 1px solid #000;
+    box-shadow: inset -1px -1px 0 #808080, inset 1px 1px 0 #dfdfdf;
+    cursor: default;
+  }
+  button:active:not(:disabled), button.on {
+    border-top: 1px solid #000; border-left: 1px solid #000;
+    border-right: 1px solid #fff; border-bottom: 1px solid #fff;
+    box-shadow: inset 1px 1px 0 #808080, inset -1px -1px 0 #dfdfdf;
+    padding: 4px 7px 2px 9px;
+  }
+  button:disabled { color: #808080; text-shadow: 1px 1px 0 #fff; }
+  input[type=number], input[type=text], select {
+    font-family: inherit; font-size: 11px; background: #fff; padding: 2px;
+    border-top: 1px solid #808080; border-left: 1px solid #808080;
+    border-right: 1px solid #fff; border-bottom: 1px solid #fff;
+    box-shadow: inset 1px 1px 0 #000;
+  }
+  input[type=number] { width: 52px; }
+
+  #main { flex: 1; display: flex; min-height: 0; }
+
+  /* ---- board ---- */
+  #viewport {
+    flex: 1; position: relative; overflow: hidden; background: #7f9f9f;
+    border-top: 1px solid #808080; border-left: 1px solid #808080;
+    cursor: default;
+  }
+  #viewport.panning { cursor: move; }
+  #board { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+  #bg { position: absolute; top: 0; left: 0; background: #b0c0c0; }
+  #channel { position: absolute; left: 0; background: #d8d8d8; border-top: 2px solid #000; border-bottom: 2px solid #000; }
+  #channelLine { position: absolute; left: 0; height: 1px; background: #808080; }
+
+  .item { position: absolute; top: 0; left: 0; background: #c0c0c0; overflow: hidden;
+          border-top: 1px solid #fff; border-left: 1px solid #fff;
+          border-right: 1px solid #000; border-bottom: 1px solid #000; }
+  .item img { width: 100%; height: 100%; object-fit: contain; display: block; background: #808080; pointer-events: none; }
+  .item.sel { outline: 2px dotted #000; outline-offset: -4px; }
+  .item.grouped { border: 2px solid #000; }
+  .item .num { position: absolute; top: 0; left: 0; background: #000; color: #fff; padding: 1px 4px; font-size: 11px; }
+  .item .tag { position: absolute; top: 0; right: 0; background: #000080; color: #fff; padding: 1px 4px; font-size: 11px; }
+  .item.hold { opacity: 0.6; }
+  #marquee { position: absolute; border: 1px dotted #000; background: rgba(0,0,0,0.08); display: none; }
+
+  /* ---- side panel ---- */
+  #side { width: 210px; background: #c0c0c0; border-left: 1px solid #fff; display: flex; flex-direction: column; }
+  .sect { padding: 5px; border-bottom: 1px solid #808080; }
+  .sect > .h { margin-bottom: 4px; }
+  .listbox { background: #fff; height: 100%; min-height: 60px; overflow-y: auto;
+             border-top: 1px solid #808080; border-left: 1px solid #808080;
+             border-right: 1px solid #fff; border-bottom: 1px solid #fff;
+             box-shadow: inset 1px 1px 0 #000; }
+  .row { padding: 2px 4px; cursor: default; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row:hover { background: #dcdcdc; }
+  .row.cur { background: #000080; color: #fff; }
+  #savedWrap { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 5px; }
+  .fieldrow { display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px; gap: 4px; }
+
+  /* ---- status ---- */
+  #status { background: #c0c0c0; border-top: 1px solid #fff; padding: 3px; display: flex; gap: 3px; }
+  #status div { flex: 1; padding: 2px 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+                border-top: 1px solid #808080; border-left: 1px solid #808080;
+                border-right: 1px solid #fff; border-bottom: 1px solid #fff; }
+  #status div.narrow { flex: 0 0 auto; }
+
+  /* ---- flip view ---- */
+  #flip { position: fixed; inset: 0; background: #000; display: none; z-index: 50; }
+  #flip.show { display: block; }
+  #flipImg { position: absolute; inset: 24px; margin: auto; max-width: calc(100% - 48px); max-height: calc(100% - 48px);
+             width: auto; height: auto; object-fit: contain; }
+  #flipInfo { position: absolute; left: 0; bottom: 0; background: #c0c0c0; padding: 3px 8px; }
+  #flipInfo.hide { display: none; }
+
+  /* ---- modal ---- */
+  #modal { position: fixed; inset: 0; background: rgba(0,0,0,0.35); display: none; z-index: 60; }
+  #modal.show { display: flex; align-items: center; justify-content: center; }
+  .win { background: #c0c0c0; width: 340px;
+         border-top: 2px solid #fff; border-left: 2px solid #fff;
+         border-right: 2px solid #000; border-bottom: 2px solid #000; }
+  .win .title { background: #000080; color: #fff; padding: 3px 5px; font-weight: bold; }
+  .win .body { padding: 10px; }
+  .prog { height: 18px; background: #fff; margin: 6px 0;
+          border-top: 1px solid #808080; border-left: 1px solid #808080;
+          border-right: 1px solid #fff; border-bottom: 1px solid #fff;
+          box-shadow: inset 1px 1px 0 #000; padding: 2px; }
+  .prog > i { display: block; height: 100%; background: #000080; width: 0; }
+  #drop { position: absolute; inset: 0; background: rgba(0,0,128,0.25); border: 3px dotted #000; display: none; z-index: 5;
+          align-items: center; justify-content: center; }
+  #drop.show { display: flex; }
+  #drop span { background: #c0c0c0; padding: 6px 12px; border: 2px solid #000; }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <div class="bar">
+    <div class="grp">
+      <button id="bAdd">Add images...</button>
+      <button id="bDelete">Delete</button>
+    </div>
+    <div class="grp">
+      <span class="lbl">Sequence:</span>
+      <button id="bToChannel">To channel</button>
+      <button id="bToScratch">To scratch</button>
+      <button id="bTidy">Tidy</button>
+    </div>
+    <div class="grp">
+      <span class="lbl">Blocks:</span>
+      <button id="bLock">Lock</button>
+      <button id="bUnlock">Unlock</button>
+      <button id="bReverse">Reverse</button>
+    </div>
+    <div class="grp">
+      <span class="lbl">Order:</span>
+      <button id="bShuffle">Shuffle</button>
+      <button id="bNextPerm">Next permutation</button>
+      <button id="bUndo">Undo</button>
+    </div>
+    <div class="grp">
+      <button id="bPlay">Flip view</button>
+      <button id="bSave">Save arrangement</button>
+    </div>
+  </div>
+
+  <div class="bar">
+    <div class="grp">
+      <span class="lbl">Zoom:</span>
+      <button id="bZoomOut">-</button>
+      <span class="lbl" id="zoomLbl">60%</span>
+      <button id="bZoomIn">+</button>
+      <button id="bFit">Fit channel</button>
+      <button id="bFitAll">Fit all</button>
+    </div>
+    <div class="grp">
+      <span class="lbl">On import: long edge</span>
+      <input type="number" id="optEdge" value="2400" min="600" max="6000" step="100">
+      <span class="lbl">px, target</span>
+      <input type="number" id="optKb" value="800" min="100" max="5000" step="50">
+      <span class="lbl">KB</span>
+    </div>
+    <div class="grp">
+      <span class="lbl">Auto-advance</span>
+      <input type="number" id="optMs" value="700" min="100" max="10000" step="100">
+      <span class="lbl">ms</span>
+    </div>
+    <div class="grp">
+      <button id="bExportTxt">Export order (.txt)</button>
+      <button id="bExportImgs">Download numbered files</button>
+    </div>
+  </div>
+
+  <div id="main">
+    <div id="viewport">
+      <div id="board">
+        <div id="bg"></div>
+        <div id="channel"></div>
+        <div id="channelLine"></div>
+      </div>
+      <div id="marquee"></div>
+      <div id="drop"><span>Drop image files</span></div>
+    </div>
+    <div id="side">
+      <div class="sect">
+        <div class="h">Sequence</div>
+        <div class="fieldrow"><span>In channel</span><span id="sCount">0</span></div>
+        <div class="fieldrow"><span>Blocks</span><span id="sAtoms">0</span></div>
+        <div class="fieldrow"><span>Arrangements</span><span id="sPerms">0</span></div>
+        <div class="fieldrow"><span>Scratch</span><span id="sScratch">0</span></div>
+      </div>
+      <div id="savedWrap">
+        <div class="h">Saved arrangements</div>
+        <div class="listbox" id="savedList"></div>
+        <div class="fieldrow" style="margin-top:4px">
+          <button id="bRestore" style="flex:1">Restore</button>
+          <button id="bDropSaved" style="flex:1">Delete</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="status">
+    <div id="stMsg">No images loaded.</div>
+    <div class="narrow" id="stSel">0 selected</div>
+    <div class="narrow" id="stTotal">0 images</div>
+  </div>
+</div>
+
+<div id="flip">
+  <img id="flipImg" alt="">
+  <div id="flipInfo">— / —</div>
+</div>
+
+<div id="modal">
+  <div class="win">
+    <div class="title" id="mTitle">Working</div>
+    <div class="body">
+      <div id="mMsg">...</div>
+      <div class="prog"><i id="mBar"></i></div>
+      <div class="dim" id="mSub"></div>
+    </div>
+  </div>
+</div>
+
+<input type="file" id="fileInput" accept="image/*" multiple style="display:none">
+
+<script>
+"use strict";
+
+/* ============================ constants ============================ */
+const BOX = 150;                 // on-board tile size, fixed for every image
+const GAP = 14;                  // gap between tiles in the channel
+const BLOCK_GAP = 34;            // extra gap between locked blocks
+const BOARD_W = 24000;
+const BOARD_H = 4000;
+const CHANNEL_H = BOX + 90;
+const CHANNEL_TOP = Math.round((BOARD_H - CHANNEL_H) / 2);
+const CHANNEL_BOTTOM = CHANNEL_TOP + CHANNEL_H;
+const CHANNEL_Y = Math.round(BOARD_H / 2 - BOX / 2);   // tile top when in channel
+const CHANNEL_START = 400;
+const THUMB_EDGE = 400;
+
+/* ============================ state ============================ */
+let items = [];            // {id,name,x,y,inChannel,group,thumb,large,el,imgEl,numEl,tagEl,bytes}
+let groups = new Map();    // groupId -> {id, ids:[...], label}
+let selected = new Set();
+let saved = [];
+let savedCur = -1;
+let undoStack = [];
+let nextId = 1, nextGroup = 1;
+const view = { x: 0, y: 0, z: 0.6 };
+
+const $ = id => document.getElementById(id);
+const viewport = $("viewport"), board = $("board"), marquee = $("marquee");
+
+/* ============================ board setup ============================ */
+$("bg").style.width = BOARD_W + "px";
+$("bg").style.height = BOARD_H + "px";
+board.style.width = BOARD_W + "px";
+board.style.height = BOARD_H + "px";
+const chEl = $("channel");
+chEl.style.top = CHANNEL_TOP + "px";
+chEl.style.height = CHANNEL_H + "px";
+chEl.style.width = BOARD_W + "px";
+$("channelLine").style.top = (BOARD_H / 2) + "px";
+$("channelLine").style.width = BOARD_W + "px";
+
+function applyView() {
+  board.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.z})`;
+  $("zoomLbl").textContent = Math.round(view.z * 100) + "%";
+}
+function screenToBoard(cx, cy) {
+  const r = viewport.getBoundingClientRect();
+  return { x: (cx - r.left - view.x) / view.z, y: (cy - r.top - view.y) / view.z };
+}
+function centerOn(bx, by, z) {
+  if (z) view.z = z;
+  const r = viewport.getBoundingClientRect();
+  view.x = r.width / 2 - bx * view.z;
+  view.y = r.height / 2 - by * view.z;
+  applyView();
+}
+
+/* ============================ import ============================ */
+$("bAdd").onclick = () => $("fileInput").click();
+$("fileInput").onchange = e => { const f = [...e.target.files]; e.target.value = ""; importFiles(f); };
+
+viewport.addEventListener("dragover", e => { e.preventDefault(); $("drop").classList.add("show"); });
+viewport.addEventListener("dragleave", e => { if (e.target === viewport || e.target === $("drop")) $("drop").classList.remove("show"); });
+viewport.addEventListener("drop", e => {
+  e.preventDefault(); $("drop").classList.remove("show");
+  const f = [...e.dataTransfer.files].filter(x => x.type.startsWith("image/"));
+  if (f.length) importFiles(f);
+});
+
+function toBlob(canvas, q) {
+  return new Promise(res => canvas.toBlob(res, "image/jpeg", q));
+}
+async function decode(file) {
+  if (self.createImageBitmap) {
+    try { return await createImageBitmap(file); } catch (e) { /* fall through */ }
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error("decode")); img.src = url; });
+    return img;
+  } finally { setTimeout(() => URL.revokeObjectURL(url), 5000); }
+}
+async function encode(src, maxEdge, targetBytes) {
+  const sw = src.width, sh = src.height;
+  const scale = Math.min(1, maxEdge / Math.max(sw, sh));
+  const w = Math.max(1, Math.round(sw * scale)), h = Math.max(1, Math.round(sh * scale));
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  const ctx = c.getContext("2d");
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(src, 0, 0, w, h);
+  if (!targetBytes) return await toBlob(c, 0.75);
+  let lo = 0.35, hi = 0.95, under = null, smallest = null;
+  for (let i = 0; i < 5; i++) {
+    const q = (lo + hi) / 2;
+    const b = await toBlob(c, q);
+    if (!smallest || b.size < smallest.size) smallest = b;
+    if (b.size <= targetBytes) { under = b; lo = q; } else { hi = q; }
+  }
+  return under || smallest;
+}
+
+let busy = false;
+async function importFiles(files) {
+  if (busy || !files.length) return;
+  busy = true;
+  const edge = clamp(+$("optEdge").value || 2400, 600, 6000);
+  const targetBytes = clamp(+$("optKb").value || 800, 100, 5000) * 1024;
+  showModal("Importing", "");
+  let ok = 0, failed = 0, bytesIn = 0, bytesOut = 0;
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    setModal(`${i + 1} of ${files.length}`, f.name, i / files.length);
+    await frame();
+    try {
+      const bmp = await decode(f);
+      const large = await encode(bmp, edge, targetBytes);
+      const thumb = await encode(bmp, THUMB_EDGE, 0);
+      if (bmp.close) bmp.close();
+      addItem(f.name, URL.createObjectURL(thumb), URL.createObjectURL(large), large.size);
+      bytesIn += f.size; bytesOut += large.size; ok++;
+    } catch (err) { failed++; }
+  }
+  layoutScratch();
+  hideModal();
+  busy = false;
+  refresh();
+  say(`Imported ${ok} image${ok === 1 ? "" : "s"}${failed ? `, ${failed} failed` : ""}. ` +
+      `${mb(bytesIn)} in, ${mb(bytesOut)} out.`);
+}
+const mb = b => (b / 1048576).toFixed(1) + " MB";
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const frame = () => new Promise(r => requestAnimationFrame(() => r()));
+
+function addItem(name, thumb, large, bytes) {
+  const it = { id: nextId++, name, thumb, large, bytes, x: 0, y: 0, inChannel: false, group: 0 };
+  const el = document.createElement("div");
+  el.className = "item";
+  el.style.width = BOX + "px"; el.style.height = BOX + "px";
+  const img = document.createElement("img");
+  img.src = thumb; img.draggable = false; img.alt = name;
+  const num = document.createElement("div"); num.className = "num";
+  const tag = document.createElement("div"); tag.className = "tag"; tag.style.display = "none";
+  el.append(img, num, tag);
+  el.dataset.id = it.id;
+  board.appendChild(el);
+  it.el = el; it.numEl = num; it.tagEl = tag;
+  items.push(it);
+  return it;
+}
+
+/* ============================ layout ============================ */
+function layoutScratch() {
+  const loose = items.filter(i => !i.inChannel);
+  const perRow = Math.max(1, Math.floor(2400 / (BOX + GAP)));
+  loose.forEach((it, i) => {
+    it.x = CHANNEL_START + (i % perRow) * (BOX + GAP);
+    it.y = CHANNEL_TOP - 40 - BOX - Math.floor(i / perRow) * (BOX + GAP);
+  });
+}
+
+/* Atoms: a locked block is one atom, a free image is an atom of one. */
+function channelAtoms() {
+  const inCh = items.filter(i => i.inChannel);
+  const seenG = new Set();
+  const atoms = [];
+  for (const it of inCh) {
+    if (it.group) {
+      if (seenG.has(it.group)) continue;
+      seenG.add(it.group);
+      const g = groups.get(it.group);
+      const mem = g.ids.map(id => byId(id)).filter(m => m && m.inChannel);
+      if (mem.length) atoms.push({ group: it.group, ids: mem.map(m => m.id) });
+    } else {
+      atoms.push({ group: 0, ids: [it.id] });
+    }
+  }
+  for (const a of atoms) {
+    const xs = a.ids.map(id => byId(id).x);
+    a.key = xs.reduce((s, v) => s + v, 0) / xs.length;
+  }
+  atoms.sort((a, b) => a.key - b.key);
+  return atoms;
+}
+const byId = id => items.find(i => i.id === id);
+
+function applyAtoms(atoms) {
+  let cur = CHANNEL_START;
+  atoms.forEach((a, ai) => {
+    if (ai > 0) cur += a.group || atoms[ai - 1].group ? BLOCK_GAP : GAP;
+    a.ids.forEach((id, k) => {
+      const it = byId(id);
+      if (k > 0) cur += GAP;
+      it.x = cur; it.y = CHANNEL_Y; it.inChannel = true;
+      cur += BOX;
+    });
+  });
+}
+function tidy() { applyAtoms(channelAtoms()); refresh(); }
+
+function sequence() { return channelAtoms().flatMap(a => a.ids); }
+
+/* ============================ render ============================ */
+function place(it) {
+  it.el.style.transform = `translate(${it.x}px, ${it.y}px)`;
+}
+function refresh() {
+  const seq = sequence();
+  const pos = new Map(seq.map((id, i) => [id, i + 1]));
+  for (const it of items) {
+    place(it);
+    it.el.classList.toggle("sel", selected.has(it.id));
+    it.el.classList.toggle("grouped", !!it.group);
+    const n = pos.get(it.id);
+    it.numEl.textContent = n ? n : "";
+    it.numEl.style.display = n ? "" : "none";
+    if (it.group) {
+      const g = groups.get(it.group);
+      it.tagEl.textContent = g ? g.label : "";
+      it.tagEl.style.display = "";
+    } else it.tagEl.style.display = "none";
+  }
+  const atoms = channelAtoms();
+  $("sCount").textContent = seq.length;
+  $("sAtoms").textContent = atoms.length;
+  $("sPerms").textContent = permCount(atoms.length);
+  $("sScratch").textContent = items.length - seq.length;
+  $("stSel").textContent = selected.size + " selected";
+  $("stTotal").textContent = items.length + " images";
+  $("bNextPerm").disabled = atoms.length < 2 || atoms.length > 9;
+  $("bUndo").disabled = undoStack.length === 0;
+}
+function permCount(n) {
+  if (n < 2) return n === 1 ? "1" : "0";
+  if (n > 12) return "very many";
+  let f = 1; for (let i = 2; i <= n; i++) f *= i;
+  return f.toLocaleString();
+}
+function say(msg) { $("stMsg").textContent = msg; }
+
+/* ============================ selection & drag ============================ */
+let mode = null;   // 'pan' | 'drag' | 'marquee'
+let start = null, dragSet = [], spaceDown = false, moved = false;
+
+viewport.addEventListener("pointerdown", e => {
+  if (e.button === 1 || spaceDown || e.button === 2) {
+    mode = "pan"; start = { cx: e.clientX, cy: e.clientY, vx: view.x, vy: view.y };
+    viewport.classList.add("panning");
+    viewport.setPointerCapture(e.pointerId);
+    e.preventDefault();
+    return;
+  }
+  if (e.button !== 0) return;
+  const el = e.target.closest(".item");
+  moved = false;
+  if (el) {
+    const it = byId(+el.dataset.id);
+    if (e.shiftKey) {
+      if (selected.has(it.id)) selected.delete(it.id); else selected.add(it.id);
+    } else if (!selected.has(it.id)) {
+      selected.clear(); selected.add(it.id);
+    }
+    // dragging a locked image drags its whole block
+    const ids = new Set();
+    for (const id of selected) {
+      const s = byId(id); if (!s) continue;
+      ids.add(id);
+      if (s.group) groups.get(s.group).ids.forEach(g => ids.add(g));
+    }
+    const p = screenToBoard(e.clientX, e.clientY);
+    dragSet = [...ids].map(id => byId(id)).filter(Boolean).map(t => ({ it: t, dx: t.x - p.x, dy: t.y - p.y }));
+    dragSet.forEach(d => d.it.el.classList.add("hold"));
+    mode = "drag";
+    refresh();
+  } else {
+    if (!e.shiftKey) selected.clear();
+    const p = screenToBoard(e.clientX, e.clientY);
+    start = { bx: p.x, by: p.y, cx: e.clientX, cy: e.clientY };
+    mode = "marquee";
+    marquee.style.display = "block";
+    refresh();
+  }
+  viewport.setPointerCapture(e.pointerId);
+});
+viewport.addEventListener("contextmenu", e => e.preventDefault());
+
+viewport.addEventListener("pointermove", e => {
+  if (!mode) return;
+  moved = true;
+  if (mode === "pan") {
+    view.x = start.vx + (e.clientX - start.cx);
+    view.y = start.vy + (e.clientY - start.cy);
+    applyView();
+  } else if (mode === "drag") {
+    const p = screenToBoard(e.clientX, e.clientY);
+    for (const d of dragSet) { d.it.x = p.x + d.dx; d.it.y = p.y + d.dy; place(d.it); }
+  } else if (mode === "marquee") {
+    const r = viewport.getBoundingClientRect();
+    const x0 = Math.min(start.cx, e.clientX) - r.left, x1 = Math.max(start.cx, e.clientX) - r.left;
+    const y0 = Math.min(start.cy, e.clientY) - r.top, y1 = Math.max(start.cy, e.clientY) - r.top;
+    marquee.style.left = x0 + "px"; marquee.style.top = y0 + "px";
+    marquee.style.width = (x1 - x0) + "px"; marquee.style.height = (y1 - y0) + "px";
+    const a = screenToBoard(Math.min(start.cx, e.clientX), Math.min(start.cy, e.clientY));
+    const b = screenToBoard(Math.max(start.cx, e.clientX), Math.max(start.cy, e.clientY));
+    for (const it of items) {
+      const hit = it.x < b.x && it.x + BOX > a.x && it.y < b.y && it.y + BOX > a.y;
+      if (hit) selected.add(it.id);
+    }
+    refresh();
+  }
+});
+
+viewport.addEventListener("pointerup", e => {
+  if (mode === "drag") {
+    dragSet.forEach(d => d.it.el.classList.remove("hold"));
+    if (moved) { snapshot(); dropDragged(); }
+    dragSet = [];
+  }
+  if (mode === "marquee") marquee.style.display = "none";
+  viewport.classList.remove("panning");
+  mode = null;
+  refresh();
+});
+
+function dropDragged() {
+  // each dragged block goes wholly into the channel or wholly out of it
+  const blocks = new Map();
+  for (const d of dragSet) {
+    const key = d.it.group ? "g" + d.it.group : "i" + d.it.id;
+    if (!blocks.has(key)) blocks.set(key, []);
+    blocks.get(key).push(d.it);
+  }
+  for (const [, mem] of blocks) {
+    const cy = mem.reduce((s, m) => s + m.y + BOX / 2, 0) / mem.length;
+    const into = cy > CHANNEL_TOP && cy < CHANNEL_BOTTOM;
+    if (into) {
+      mem.forEach(m => { m.inChannel = true; m.y = CHANNEL_Y; });
+    } else {
+      const above = cy <= CHANNEL_TOP;
+      mem.forEach(m => {
+        m.inChannel = false;
+        if (m.y + BOX > CHANNEL_TOP && m.y < CHANNEL_BOTTOM)
+          m.y = above ? CHANNEL_TOP - BOX - 20 : CHANNEL_BOTTOM + 20;
+      });
+    }
+  }
+  applyAtoms(channelAtoms());
+}
+
+/* keyboard */
+window.addEventListener("keydown", e => {
+  if ($("flip").classList.contains("show")) return flipKey(e);
+  const tag = (e.target.tagName || "").toLowerCase();
+  if (tag === "input" || tag === "select") return;
+  if (e.code === "Space") { spaceDown = true; e.preventDefault(); }
+  if (e.key === "Delete" || e.key === "Backspace") { del(); e.preventDefault(); }
+  if (e.key === "a" && (e.ctrlKey || e.metaKey)) { items.forEach(i => selected.add(i.id)); refresh(); e.preventDefault(); }
+  if (e.key === "Escape") { selected.clear(); refresh(); }
+  if (e.key === "l") lock();
+  if (e.key === "u") unlock();
+  if (e.key === "r") reverse();
+  if (e.key === "s") shuffle();
+  if (e.key === "z" && (e.ctrlKey || e.metaKey)) { undo(); e.preventDefault(); }
+});
+window.addEventListener("keyup", e => { if (e.code === "Space") spaceDown = false; });
+
+/* zoom / pan by wheel */
+viewport.addEventListener("wheel", e => {
+  e.preventDefault();
+  if (e.ctrlKey || e.metaKey) {
+    const r = viewport.getBoundingClientRect();
+    const before = screenToBoard(e.clientX, e.clientY);
+    view.z = clamp(view.z * (e.deltaY < 0 ? 1.1 : 0.9), 0.05, 3);
+    view.x = e.clientX - r.left - before.x * view.z;
+    view.y = e.clientY - r.top - before.y * view.z;
+  } else if (e.shiftKey) {
+    view.x -= e.deltaY;
+  } else {
+    view.x -= e.deltaX; view.y -= e.deltaY;
+  }
+  applyView();
+}, { passive: false });
+
+$("bZoomIn").onclick = () => zoomBy(1.25);
+$("bZoomOut").onclick = () => zoomBy(0.8);
+function zoomBy(f) {
+  const r = viewport.getBoundingClientRect();
+  const c = screenToBoard(r.left + r.width / 2, r.top + r.height / 2);
+  view.z = clamp(view.z * f, 0.05, 3);
+  centerOn(c.x, c.y);
+}
+$("bFit").onclick = () => {
+  const seq = sequence();
+  const r = viewport.getBoundingClientRect();
+  if (!seq.length) { centerOn(CHANNEL_START + 600, BOARD_H / 2, 0.6); return; }
+  const xs = seq.map(id => byId(id).x);
+  const w = Math.max(...xs) + BOX - Math.min(...xs) + 200;
+  view.z = clamp(r.width / w, 0.05, 1.5);
+  centerOn((Math.min(...xs) + Math.max(...xs) + BOX) / 2, BOARD_H / 2);
+};
+$("bFitAll").onclick = () => {
+  if (!items.length) return;
+  const r = viewport.getBoundingClientRect();
+  const x0 = Math.min(...items.map(i => i.x)), x1 = Math.max(...items.map(i => i.x)) + BOX;
+  const y0 = Math.min(...items.map(i => i.y)), y1 = Math.max(...items.map(i => i.y)) + BOX;
+  view.z = clamp(Math.min(r.width / (x1 - x0 + 200), r.height / (y1 - y0 + 200)), 0.05, 1.5);
+  centerOn((x0 + x1) / 2, (y0 + y1) / 2);
+};
+
+/* ============================ undo ============================ */
+function snapshot() {
+  undoStack.push({
+    items: items.map(i => ({ id: i.id, x: i.x, y: i.y, inChannel: i.inChannel, group: i.group })),
+    groups: [...groups.values()].map(g => ({ id: g.id, ids: [...g.ids], label: g.label }))
+  });
+  if (undoStack.length > 40) undoStack.shift();
+}
+function undo() {
+  const s = undoStack.pop();
+  if (!s) return;
+  for (const rec of s.items) { const it = byId(rec.id); if (it) Object.assign(it, rec); }
+  groups = new Map(s.groups.map(g => [g.id, g]));
+  refresh();
+  say("Undid last change.");
+}
+$("bUndo").onclick = undo;
+
+/* ============================ blocks ============================ */
+function lock() {
+  const sel = [...selected].map(byId).filter(i => i && i.inChannel);
+  if (sel.length < 2) return say("Select two or more images in the channel to lock a block.");
+  const seq = sequence();
+  const idx = sel.map(i => seq.indexOf(i.id)).sort((a, b) => a - b);
+  if (idx[idx.length - 1] - idx[0] !== idx.length - 1)
+    return say("A block must be a run of neighbours in the channel.");
+  snapshot();
+  const id = nextGroup++;
+  const label = String.fromCharCode(64 + ((id - 1) % 26) + 1);
+  const ordered = idx.map(i => seq[i]);
+  ordered.forEach(iid => {
+    const it = byId(iid);
+    if (it.group) removeFromGroup(it);
+    it.group = id;
+  });
+  groups.set(id, { id, ids: ordered, label });
+  tidy();
+  say(`Locked block ${label}: ${ordered.length} images.`);
+}
+function removeFromGroup(it) {
+  const g = groups.get(it.group);
+  if (!g) { it.group = 0; return; }
+  g.ids = g.ids.filter(x => x !== it.id);
+  if (g.ids.length < 2) { g.ids.forEach(x => { const o = byId(x); if (o) o.group = 0; }); groups.delete(g.id); }
+  it.group = 0;
+}
+function unlock() {
+  const sel = [...selected].map(byId).filter(Boolean);
+  const gs = new Set(sel.map(i => i.group).filter(Boolean));
+  if (!gs.size) return say("Select a locked block to unlock.");
+  snapshot();
+  for (const gid of gs) {
+    const g = groups.get(gid);
+    if (g) { g.ids.forEach(id => { const it = byId(id); if (it) it.group = 0; }); groups.delete(gid); }
+  }
+  tidy();
+  say(`Unlocked ${gs.size} block${gs.size === 1 ? "" : "s"}.`);
+}
+function reverse() {
+  const sel = [...selected].map(byId).filter(Boolean);
+  if (!sel.length) return say("Select a block or a run to reverse.");
+  const gs = new Set(sel.map(i => i.group).filter(Boolean));
+  if (gs.size === 1 && sel.every(i => i.group)) {
+    const g = groups.get([...gs][0]);
+    snapshot(); g.ids.reverse(); tidy();
+    return say(`Reversed block ${g.label}.`);
+  }
+  const atoms = channelAtoms();
+  const hit = atoms.map((a, i) => a.ids.some(id => selected.has(id)) ? i : -1).filter(i => i >= 0);
+  if (hit.length < 2) return say("Select a locked block, or a run of two or more, to reverse.");
+  if (hit[hit.length - 1] - hit[0] !== hit.length - 1) return say("Reverse needs a run of neighbours.");
+  snapshot();
+  const slice = atoms.slice(hit[0], hit[hit.length - 1] + 1).reverse();
+  atoms.splice(hit[0], slice.length, ...slice);
+  applyAtoms(atoms); refresh();
+  say(`Reversed ${slice.length} blocks.`);
+}
+$("bLock").onclick = lock;
+$("bUnlock").onclick = unlock;
+$("bReverse").onclick = reverse;
+
+/* ============================ move between zones ============================ */
+$("bToChannel").onclick = () => {
+  const sel = [...selected].map(byId).filter(Boolean);
+  if (!sel.length) return say("Nothing selected.");
+  snapshot();
+  const seq = sequence();
+  let x = seq.length ? Math.max(...seq.map(id => byId(id).x)) + BOX + BLOCK_GAP : CHANNEL_START;
+  for (const it of sel) { if (!it.inChannel) { it.inChannel = true; it.y = CHANNEL_Y; it.x = x; x += BOX + GAP; } }
+  tidy();
+  say(`Moved ${sel.length} to the channel.`);
+};
+$("bToScratch").onclick = () => {
+  const sel = [...selected].map(byId).filter(Boolean);
+  if (!sel.length) return say("Nothing selected.");
+  snapshot();
+  sel.forEach(it => { if (it.group) removeFromGroup(it); it.inChannel = false; });
+  const loose = items.filter(i => !i.inChannel);
+  const perRow = Math.max(1, Math.floor(2400 / (BOX + GAP)));
+  loose.forEach((it, i) => {
+    it.x = CHANNEL_START + (i % perRow) * (BOX + GAP);
+    it.y = CHANNEL_TOP - 40 - BOX - Math.floor(i / perRow) * (BOX + GAP);
+  });
+  tidy();
+  say(`Moved ${sel.length} to scratch.`);
+};
+$("bTidy").onclick = () => { snapshot(); tidy(); say("Channel re-spaced."); };
+$("bDelete").onclick = del;
+function del() {
+  const sel = [...selected].map(byId).filter(Boolean);
+  if (!sel.length) return;
+  snapshot();
+  for (const it of sel) {
+    if (it.group) removeFromGroup(it);
+    URL.revokeObjectURL(it.thumb); URL.revokeObjectURL(it.large);
+    it.el.remove();
+  }
+  const gone = new Set(sel.map(i => i.id));
+  items = items.filter(i => !gone.has(i.id));
+  selected.clear();
+  tidy();
+  say(`Deleted ${sel.length}.`);
+}
+
+/* ============================ shuffle ============================ */
+function shuffle() {
+  const atoms = channelAtoms();
+  if (atoms.length < 2) return say("Put at least two blocks in the channel.");
+  snapshot();
+  for (let i = atoms.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [atoms[i], atoms[j]] = [atoms[j], atoms[i]];
+  }
+  applyAtoms(atoms); refresh();
+  savedCur = -1; drawSaved();
+  say(`Shuffled ${atoms.length} blocks.`);
+}
+$("bShuffle").onclick = shuffle;
+
+$("bNextPerm").onclick = () => {
+  const atoms = channelAtoms();
+  if (atoms.length < 2) return;
+  snapshot();
+  const key = a => (a.group ? "g" + a.group : "i" + a.ids[0]);
+  const sortedKeys = atoms.map(key).slice().sort();
+  const rank = new Map(sortedKeys.map((k, i) => [k, i]));
+  const arr = atoms.map(a => rank.get(key(a)));
+  if (!nextPermutation(arr)) { arr.sort((x, y) => x - y); say("Wrapped back to the first arrangement."); }
+  else say("Next arrangement.");
+  const byRank = new Map(atoms.map(a => [rank.get(key(a)), a]));
+  applyAtoms(arr.map(r => byRank.get(r)));
+  refresh();
+};
+function nextPermutation(a) {
+  let i = a.length - 2;
+  while (i >= 0 && a[i] >= a[i + 1]) i--;
+  if (i < 0) return false;
+  let j = a.length - 1;
+  while (a[j] <= a[i]) j--;
+  [a[i], a[j]] = [a[j], a[i]];
+  for (let l = i + 1, r = a.length - 1; l < r; l++, r--) [a[l], a[r]] = [a[r], a[l]];
+  return true;
+}
+
+/* ============================ saved arrangements ============================ */
+$("bSave").onclick = () => {
+  const seq = sequence();
+  if (!seq.length) return say("Nothing in the channel to save.");
+  saved.push({
+    n: saved.length + 1,
+    order: seq,
+    groups: [...groups.values()].map(g => ({ id: g.id, ids: [...g.ids], label: g.label })),
+    count: seq.length
+  });
+  savedCur = saved.length - 1;
+  drawSaved();
+  say(`Saved arrangement ${saved.length}.`);
+};
+function drawSaved() {
+  const box = $("savedList");
+  box.innerHTML = "";
+  saved.forEach((s, i) => {
+    const d = document.createElement("div");
+    d.className = "row" + (i === savedCur ? " cur" : "");
+    d.textContent = `${s.n}. ${s.count} images, ${s.groups.length} blocks`;
+    d.onclick = () => { savedCur = i; drawSaved(); };
+    d.ondblclick = restore;
+    box.appendChild(d);
+  });
+}
+function restore() {
+  if (savedCur < 0 || !saved[savedCur]) return say("Select a saved arrangement first.");
+  const s = saved[savedCur];
+  snapshot();
+  groups = new Map(s.groups.map(g => [g.id, { id: g.id, ids: [...g.ids], label: g.label }]));
+  items.forEach(i => { i.group = 0; });
+  for (const g of groups.values()) g.ids.forEach(id => { const it = byId(id); if (it) it.group = g.id; });
+  items.forEach(i => { i.inChannel = false; });
+  let x = CHANNEL_START;
+  for (const id of s.order) {
+    const it = byId(id);
+    if (!it) continue;
+    it.inChannel = true; it.y = CHANNEL_Y; it.x = x; x += BOX + GAP;
+  }
+  layoutScratch();
+  tidy();
+  say(`Restored arrangement ${s.n}.`);
+}
+$("bRestore").onclick = restore;
+$("bDropSaved").onclick = () => {
+  if (savedCur < 0) return;
+  saved.splice(savedCur, 1);
+  savedCur = Math.min(savedCur, saved.length - 1);
+  drawSaved();
+};
+
+/* ============================ flip view ============================ */
+let flipSeq = [], flipAt = 0, flipTimer = null, flipInfo = true;
+const flipEl = $("flip"), flipImg = $("flipImg");
+const warm = [];
+
+$("bPlay").onclick = () => {
+  flipSeq = sequence();
+  if (!flipSeq.length) return say("Put images in the channel first.");
+  let at = 0;
+  const first = [...selected][0];
+  if (first && flipSeq.includes(first)) at = flipSeq.indexOf(first);
+  flipAt = at;
+  flipEl.classList.add("show");
+  showFlip();
+};
+function showFlip() {
+  const it = byId(flipSeq[flipAt]);
+  if (!it) return;
+  flipImg.src = it.large;
+  $("flipInfo").textContent = `${flipAt + 1} / ${flipSeq.length}   ${it.name}   ${(it.bytes / 1024).toFixed(0)} KB`;
+  for (const d of [1, -1, 2]) {
+    const nb = byId(flipSeq[flipAt + d]);
+    if (nb) { const im = new Image(); im.src = nb.large; warm.push(im); if (warm.length > 12) warm.shift(); }
+  }
+}
+function step(d) {
+  flipAt = (flipAt + d + flipSeq.length) % flipSeq.length;
+  showFlip();
+}
+function exitFlip() {
+  stopAuto();
+  flipEl.classList.remove("show");
+  const it = byId(flipSeq[flipAt]);
+  if (it) { selected.clear(); selected.add(it.id); centerOn(it.x + BOX / 2, it.y + BOX / 2); refresh(); }
+}
+function startAuto() {
+  stopAuto();
+  const ms = clamp(+$("optMs").value || 700, 100, 10000);
+  flipTimer = setInterval(() => step(1), ms);
+}
+function stopAuto() { if (flipTimer) { clearInterval(flipTimer); flipTimer = null; } }
+function flipKey(e) {
+  e.preventDefault();
+  if (e.key === "Escape") return exitFlip();
+  if (e.key === "ArrowRight" || e.code === "Space" || e.key === "ArrowDown") return step(1);
+  if (e.key === "ArrowLeft" || e.key === "ArrowUp") return step(-1);
+  if (e.key === "Home") { flipAt = 0; return showFlip(); }
+  if (e.key === "End") { flipAt = flipSeq.length - 1; return showFlip(); }
+  if (e.key === "a") return flipTimer ? stopAuto() : startAuto();
+  if (e.key === "i") { flipInfo = !flipInfo; $("flipInfo").classList.toggle("hide", !flipInfo); }
+}
+flipEl.addEventListener("pointerdown", e => {
+  const half = window.innerWidth / 2;
+  step(e.clientX > half ? 1 : -1);
+});
+
+/* ============================ export ============================ */
+function download(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+$("bExportTxt").onclick = () => {
+  const seq = sequence();
+  if (!seq.length) return say("Nothing in the channel.");
+  const atoms = channelAtoms();
+  const lines = [];
+  let n = 0;
+  for (const a of atoms) {
+    for (const id of a.ids) {
+      const it = byId(id);
+      n++;
+      lines.push(String(n).padStart(3, "0") + "\t" + (a.group ? groups.get(a.group).label : "-") + "\t" + it.name);
+    }
+  }
+  download(new Blob([lines.join("\n")], { type: "text/plain" }), "sequence.txt");
+  say("Exported sequence.txt");
+};
+$("bExportImgs").onclick = async () => {
+  const seq = sequence();
+  if (!seq.length) return say("Nothing in the channel.");
+  say("Downloading — your browser may ask to allow multiple files.");
+  for (let i = 0; i < seq.length; i++) {
+    const it = byId(seq[i]);
+    const base = it.name.replace(/\.[^.]+$/, "");
+    const blob = await fetch(it.large).then(r => r.blob());
+    download(blob, String(i + 1).padStart(3, "0") + "_" + base + ".jpg");
+    await new Promise(r => setTimeout(r, 200));
+  }
+  say(`Downloaded ${seq.length} files.`);
+};
+
+/* ============================ modal ============================ */
+function showModal(t, m) { $("mTitle").textContent = t; $("mMsg").textContent = m; $("modal").classList.add("show"); }
+function setModal(m, sub, p) { $("mMsg").textContent = m; $("mSub").textContent = sub || ""; $("mBar").style.width = Math.round(p * 100) + "%"; }
+function hideModal() { $("modal").classList.remove("show"); }
+
+/* ============================ boot ============================ */
+window.addEventListener("beforeunload", e => { if (items.length) { e.preventDefault(); e.returnValue = ""; } });
+centerOn(CHANNEL_START + 700, BOARD_H / 2, 0.6);
+refresh();
+drawSaved();
+say("Add images, then drag them into the channel. Order runs left to right.");
+</script>
+</body>
+</html>
