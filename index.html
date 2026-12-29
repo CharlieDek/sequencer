@@ -86,6 +86,10 @@
   #savedWrap { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 5px; }
   .fieldrow { display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px; gap: 4px; }
 
+  #twoShotTools { display: none; gap: 3px; margin-top: 4px; }
+  #twoShotTools.show { display: flex; }
+  #twoShotTools button { flex: 1; padding-left: 2px; padding-right: 2px; }
+
   /* ---- status ---- */
   #status { background: #c0c0c0; border-top: 1px solid #fff; padding: 3px; display: flex; gap: 3px; }
   #status div { flex: 1; padding: 2px 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -98,6 +102,10 @@
   #flip.show { display: block; }
   #flipImg { position: absolute; inset: 24px; margin: auto; max-width: calc(100% - 48px); max-height: calc(100% - 48px);
              width: auto; height: auto; object-fit: contain; }
+  #flipPair { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; gap: 12px; }
+  #flip.pair #flipPair { display: flex; }
+  #flip.pair #flipImg { display: none; }
+  #flipPair img { display: block; object-fit: contain; }
   #flipInfo { position: absolute; left: 0; bottom: 0; background: #c0c0c0; padding: 3px 8px; }
   #flipInfo.hide { display: none; }
 
@@ -191,9 +199,18 @@
     </div>
     <div id="side">
       <div class="sect">
+        <button id="bTwoShot" style="width:100%" aria-pressed="false" title="Show paired images side by side (T)">Two-shot mode</button>
+        <div id="twoShotTools">
+          <button id="bPair" title="Put the two selected images on one page">Pair</button>
+          <button id="bUnpair" title="Split the selected pair">Unpair</button>
+          <button id="bPairAll" title="Pair up all loose neighbours in the channel">Pair all</button>
+        </div>
+      </div>
+      <div class="sect">
         <div class="h">Sequence</div>
         <div class="fieldrow"><span>In channel</span><span id="sCount">0</span></div>
         <div class="fieldrow"><span>Blocks</span><span id="sAtoms">0</span></div>
+        <div class="fieldrow" id="pagesRow" style="display:none"><span>Pages</span><span id="sPages">0</span></div>
         <div class="fieldrow"><span>Arrangements</span><span id="sPerms">0</span></div>
         <div class="fieldrow"><span>Scratch</span><span id="sScratch">0</span></div>
       </div>
@@ -217,6 +234,7 @@
 
 <div id="flip">
   <img id="flipImg" alt="">
+  <div id="flipPair"><img id="flipL" alt=""><img id="flipR" alt=""></div>
   <div id="flipInfo">— / —</div>
 </div>
 
@@ -257,6 +275,7 @@ let saved = [];
 let savedCur = -1;
 let undoStack = [];
 let nextId = 1, nextGroup = 1;
+let twoShot = false;      // two-shot mode: locked blocks are shown two images to a page
 const view = { x: 0, y: 0, z: 0.6 };
 
 const $ = id => document.getElementById(id);
@@ -352,8 +371,11 @@ async function importFiles(files) {
       const bmp = await decode(f);
       const large = await encode(bmp, edge, targetBytes);
       const thumb = await encode(bmp, THUMB_EDGE, 0);
+      const k = Math.min(1, edge / Math.max(bmp.width, bmp.height));
+      const w = bmp.width * k, h = bmp.height * k;
       if (bmp.close) bmp.close();
-      addItem(f.name, URL.createObjectURL(thumb), URL.createObjectURL(large), large.size);
+      const it = addItem(f.name, URL.createObjectURL(thumb), URL.createObjectURL(large), large.size);
+      it.w = w; it.h = h;
       bytesIn += f.size; bytesOut += large.size; ok++;
     } catch (err) { failed++; }
   }
@@ -426,7 +448,7 @@ function applyAtoms(atoms) {
     if (ai > 0) cur += a.group || atoms[ai - 1].group ? BLOCK_GAP : GAP;
     a.ids.forEach((id, k) => {
       const it = byId(id);
-      if (k > 0) cur += GAP;
+      if (k > 0 && !(twoShot && k % 2 === 1)) cur += GAP;   // two-shot: partners touch
       it.x = cur; it.y = CHANNEL_Y; it.inChannel = true;
       cur += BOX;
     });
@@ -436,13 +458,25 @@ function tidy() { applyAtoms(channelAtoms()); refresh(); }
 
 function sequence() { return channelAtoms().flatMap(a => a.ids); }
 
+/* Pages are what flip view steps through. Normally one image each. In two-shot
+   mode a locked block is split into twos, and a free image gets its own page. */
+function pages() {
+  if (!twoShot) return sequence().map(id => [id]);
+  const out = [];
+  for (const a of channelAtoms())
+    for (let i = 0; i < a.ids.length; i += 2) out.push(a.ids.slice(i, i + 2));
+  return out;
+}
+
 /* ============================ render ============================ */
 function place(it) {
   it.el.style.transform = `translate(${it.x}px, ${it.y}px)`;
 }
 function refresh() {
   const seq = sequence();
-  const pos = new Map(seq.map((id, i) => [id, i + 1]));
+  const pgs = pages();
+  const pos = new Map();
+  pgs.forEach((pg, i) => pg.forEach((id, k) => pos.set(id, (i + 1) + (pg.length > 1 ? "LR"[k] : ""))));
   for (const it of items) {
     place(it);
     it.el.classList.toggle("sel", selected.has(it.id));
@@ -459,6 +493,7 @@ function refresh() {
   const atoms = channelAtoms();
   $("sCount").textContent = seq.length;
   $("sAtoms").textContent = atoms.length;
+  $("sPages").textContent = pgs.length;
   $("sPerms").textContent = permCount(atoms.length);
   $("sScratch").textContent = items.length - seq.length;
   $("stSel").textContent = selected.size + " selected";
@@ -596,6 +631,7 @@ window.addEventListener("keydown", e => {
   if (e.key === "u") unlock();
   if (e.key === "r") reverse();
   if (e.key === "s") shuffle();
+  if (e.key === "t" && !e.ctrlKey && !e.metaKey) toggleTwoShot();
   if (e.key === "z" && (e.ctrlKey || e.metaKey)) { undo(); e.preventDefault(); }
 });
 window.addEventListener("keyup", e => { if (e.code === "Space") spaceDown = false; });
@@ -656,7 +692,7 @@ function undo() {
   if (!s) return;
   for (const rec of s.items) { const it = byId(rec.id); if (it) Object.assign(it, rec); }
   groups = new Map(s.groups.map(g => [g.id, g]));
-  refresh();
+  tidy();   // spacing depends on the current mode, which may have changed since
   say("Undid last change.");
 }
 $("bUndo").onclick = undo;
@@ -723,6 +759,52 @@ function reverse() {
 $("bLock").onclick = lock;
 $("bUnlock").onclick = unlock;
 $("bReverse").onclick = reverse;
+
+/* ============================ two-shot mode ============================ */
+function toggleTwoShot() {
+  twoShot = !twoShot;
+  $("bTwoShot").classList.toggle("on", twoShot);
+  $("bTwoShot").setAttribute("aria-pressed", twoShot);
+  $("twoShotTools").classList.toggle("show", twoShot);
+  $("pagesRow").style.display = twoShot ? "" : "none";
+  tidy();
+  say(twoShot ? "Two-shot mode on. Shift-click two images in the channel, then Pair."
+              : "Two-shot mode off. Pairs stay locked as blocks.");
+}
+function makePair(a, b) {
+  const id = nextGroup++;
+  const label = String.fromCharCode(65 + ((id - 1) % 26));
+  for (const it of [a, b]) { if (it.group) removeFromGroup(it); it.group = id; }
+  b.x = a.x;   // the right-hand image joins the left one where it stands
+  groups.set(id, { id, ids: [a.id, b.id], label });
+  return label;
+}
+function pair() {
+  const seq = sequence();
+  const sel = seq.filter(id => selected.has(id)).map(byId);
+  if (sel.length !== 2 || selected.size !== 2) return say("Select exactly two images in the channel to pair.");
+  const [a, b] = sel;
+  if (a.group && a.group === b.group && groups.get(a.group).ids.length === 2) return say("Those two are already a pair.");
+  snapshot();
+  const label = makePair(a, b);
+  tidy();
+  say(`Paired ${label}: ${a.name} + ${b.name}. Reverse swaps left and right.`);
+}
+function pairAll() {
+  const atoms = channelAtoms();
+  const todo = [];
+  for (let i = 0; i + 1 < atoms.length; i++)
+    if (!atoms[i].group && !atoms[i + 1].group) { todo.push([atoms[i].ids[0], atoms[i + 1].ids[0]]); i++; }
+  if (!todo.length) return say("No loose neighbours in the channel to pair.");
+  snapshot();
+  todo.forEach(([a, b]) => makePair(byId(a), byId(b)));
+  tidy();
+  say(`Made ${todo.length} pair${todo.length === 1 ? "" : "s"}.`);
+}
+$("bTwoShot").onclick = toggleTwoShot;
+$("bPair").onclick = pair;
+$("bUnpair").onclick = unlock;
+$("bPairAll").onclick = pairAll;
 
 /* ============================ move between zones ============================ */
 $("bToChannel").onclick = () => {
@@ -865,25 +947,38 @@ const flipEl = $("flip"), flipImg = $("flipImg");
 const warm = [];
 
 $("bPlay").onclick = () => {
-  flipSeq = sequence();
+  flipSeq = pages();   // list of pages, each one or two image ids
   if (!flipSeq.length) return say("Put images in the channel first.");
   let at = 0;
   const first = [...selected][0];
-  if (first && flipSeq.includes(first)) at = flipSeq.indexOf(first);
+  if (first) at = Math.max(0, flipSeq.findIndex(pg => pg.includes(first)));
   flipAt = at;
   flipEl.classList.add("show");
   showFlip();
 };
 function showFlip() {
-  const it = byId(flipSeq[flipAt]);
-  if (!it) return;
-  flipImg.src = it.large;
-  $("flipInfo").textContent = `${flipAt + 1} / ${flipSeq.length}   ${it.name}   ${(it.bytes / 1024).toFixed(0)} KB`;
+  const its = flipSeq[flipAt].map(byId);
+  flipEl.classList.toggle("pair", its.length === 2);
+  if (its.length === 2) { $("flipL").src = its[0].large; $("flipR").src = its[1].large; sizePair(); }
+  else flipImg.src = its[0].large;
+  $("flipInfo").textContent = `${flipAt + 1} / ${flipSeq.length}   ${its.map(i => i.name).join(" + ")}   ` +
+    `${(its.reduce((t, i) => t + i.bytes, 0) / 1024).toFixed(0)} KB`;
   for (const d of [1, -1, 2]) {
-    const nb = byId(flipSeq[flipAt + d]);
-    if (nb) { const im = new Image(); im.src = nb.large; warm.push(im); if (warm.length > 12) warm.shift(); }
+    for (const id of flipSeq[flipAt + d] || []) {
+      const im = new Image(); im.src = byId(id).large; warm.push(im); if (warm.length > 12) warm.shift();
+    }
   }
 }
+/* Both halves share one height, as large as the window allows without enlarging. */
+function sizePair() {
+  const [l, r] = flipSeq[flipAt].map(byId);
+  const al = l.w / l.h, ar = r.w / r.h;
+  const h = Math.min(window.innerHeight - 48, (window.innerWidth - 48 - 12) / (al + ar), Math.max(l.h, r.h));
+  $("flipL").style.height = $("flipR").style.height = h + "px";
+  $("flipL").style.width = h * al + "px";
+  $("flipR").style.width = h * ar + "px";
+}
+window.addEventListener("resize", () => { if (flipEl.matches(".show.pair")) sizePair(); });
 function step(d) {
   flipAt = (flipAt + d + flipSeq.length) % flipSeq.length;
   showFlip();
@@ -891,8 +986,9 @@ function step(d) {
 function exitFlip() {
   stopAuto();
   flipEl.classList.remove("show");
-  const it = byId(flipSeq[flipAt]);
-  if (it) { selected.clear(); selected.add(it.id); centerOn(it.x + BOX / 2, it.y + BOX / 2); refresh(); }
+  const its = flipSeq[flipAt].map(byId);
+  selected.clear(); its.forEach(i => selected.add(i.id));
+  centerOn((its[0].x + its[its.length - 1].x + BOX) / 2, its[0].y + BOX / 2); refresh();
 }
 function startAuto() {
   stopAuto();
